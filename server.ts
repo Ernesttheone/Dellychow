@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import fs from 'fs';
@@ -6,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { execSync, execFile } from 'child_process';
 import { promisify } from 'util';
 import { createStudioRouter } from './serverStudio';
+import { createShoppingLensRouter } from './serverShoppingLens';
 
 const execFileAsync = promisify(execFile);
 
@@ -14,6 +16,7 @@ const __dirname = path.dirname(__filename);
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', true);
   const PORT = 3000;
   const UPLOADS_DIR = path.resolve(__dirname, 'public/uploads/videos');
   const AUDIO_UPLOADS_DIR = path.resolve(__dirname, 'public/uploads/audio');
@@ -48,6 +51,9 @@ async function startServer() {
 
   // Video Editing Studio FFmpeg Export & AI Studio Endpoints
   app.use(createStudioRouter());
+
+  // Shopping List Reverse Image Search AI & Temporary Google Lens Photo Hosting
+  app.use(createShoppingLensRouter());
 
   // Raw body parser for video uploads (up to 300MB)
   app.use('/api/videos/upload', express.raw({ type: '*/*', limit: '300mb' }));

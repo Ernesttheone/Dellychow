@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   ShoppingCart, 
   Plus, 
@@ -32,6 +32,7 @@ import { ShoppingService } from '../services/shoppingService';
 import { SUPPORTED_GROCERY_SERVICES, matchItemsWithService } from '../data/groceryServices';
 import { detectCategory } from '../lib/ingredientUtils';
 import { useAuth } from '../context/AuthContext';
+import { IngredientActionDrawer } from '../components/shopping/IngredientActionDrawer';
 
 interface ShoppingListsPageProps {
   onNavigate?: (view: string, params?: any) => void;
@@ -101,6 +102,35 @@ export const ShoppingListsPage: React.FC<ShoppingListsPageProps> = ({
 
   // Confirm delete modal
   const [deleteConfirmList, setDeleteConfirmList] = useState<ShoppingList | null>(null);
+
+  // Ingredient pop-up side holder (long-press mobile/tablet, double-click desktop)
+  const [actionDrawerItem, setActionDrawerItem] = useState<ShoppingListItem | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef<boolean>(false);
+  const clickDelayTimerRef = useRef<number | null>(null);
+  const lastTouchTimeRef = useRef<number>(0);
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const clearClickDelayTimer = () => {
+    if (clickDelayTimerRef.current !== null) {
+      window.clearTimeout(clickDelayTimerRef.current);
+      clickDelayTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearLongPressTimer();
+      clearClickDelayTimer();
+    };
+  }, []);
 
   // Real-time listener for user shopping lists
   useEffect(() => {
@@ -401,16 +431,91 @@ export const ShoppingListsPage: React.FC<ShoppingListsPageProps> = ({
         ) : (
           <>
             <div 
-              onClick={() => handleTogglePurchased(item)}
+              onClick={() => {
+                if (longPressTriggeredRef.current) {
+                  longPressTriggeredRef.current = false;
+                  return;
+                }
+                if (Date.now() - lastTouchTimeRef.current < 600) {
+                  handleTogglePurchased(item);
+                  return;
+                }
+                clearClickDelayTimer();
+                clickDelayTimerRef.current = window.setTimeout(() => {
+                  clickDelayTimerRef.current = null;
+                  handleTogglePurchased(item);
+                }, 220);
+              }}
+              onDoubleClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                clearClickDelayTimer();
+                clearLongPressTimer();
+                setActionDrawerItem(item);
+              }}
+              onTouchStart={(e) => {
+                lastTouchTimeRef.current = Date.now();
+                longPressTriggeredRef.current = false;
+                const touch = e.touches[0];
+                touchStartPosRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+                clearLongPressTimer();
+                longPressTimerRef.current = window.setTimeout(() => {
+                  longPressTriggeredRef.current = true;
+                  setActionDrawerItem(item);
+                  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+                    try {
+                      navigator.vibrate(18);
+                    } catch {
+                      // ignore vibration unsupported
+                    }
+                  }
+                }, 450);
+              }}
+              onTouchMove={(e) => {
+                if (!touchStartPosRef.current || longPressTimerRef.current === null) return;
+                const touch = e.touches[0];
+                if (!touch) return;
+                const dx = Math.abs(touch.clientX - touchStartPosRef.current.x);
+                const dy = Math.abs(touch.clientY - touchStartPosRef.current.y);
+                if (dx > 10 || dy > 10) {
+                  clearLongPressTimer();
+                }
+              }}
+              onTouchEnd={(e) => {
+                clearLongPressTimer();
+                touchStartPosRef.current = null;
+                if (longPressTriggeredRef.current) {
+                  e.preventDefault();
+                }
+              }}
+              onTouchCancel={() => {
+                clearLongPressTimer();
+                touchStartPosRef.current = null;
+              }}
+              onContextMenu={(e) => {
+                if (longPressTriggeredRef.current || Date.now() - lastTouchTimeRef.current < 800) {
+                  e.preventDefault();
+                }
+              }}
+              title="Double-click (desktop) or long-press (mobile/tablet) for Name & Image Search"
               className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer select-none"
             >
-              <div className={`w-5 h-5 rounded-lg border flex items-center justify-center shrink-0 transition-all ${
-                item.purchased
-                  ? 'bg-emerald-600 border-emerald-600 text-white'
-                  : 'border-stone-300 hover:border-amber-500'
-              }`}>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  clearClickDelayTimer();
+                  handleTogglePurchased(item);
+                }}
+                aria-label={item.purchased ? `Mark ${item.name} as unpurchased` : `Mark ${item.name} as purchased`}
+                className={`w-5 h-5 rounded-lg border flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                  item.purchased
+                    ? 'bg-emerald-600 border-emerald-600 text-white'
+                    : 'border-stone-300 hover:border-amber-500'
+                }`}
+              >
                 {item.purchased && <Check className="w-3.5 h-3.5" />}
-              </div>
+              </button>
 
               <div className="truncate">
                 <span className={`font-semibold ${item.purchased ? 'text-stone-400' : 'text-stone-900'}`}>
@@ -1166,6 +1271,12 @@ export const ShoppingListsPage: React.FC<ShoppingListsPageProps> = ({
           </div>
         </div>
       )}
+
+      {/* INGREDIENT ACTION SIDE HOLDER (Name Search & Reverse Image Search AI) */}
+      <IngredientActionDrawer
+        item={actionDrawerItem}
+        onClose={() => setActionDrawerItem(null)}
+      />
 
     </div>
   );
